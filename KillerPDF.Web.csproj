@@ -1,0 +1,111 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <!-- KillerPDF for the browser, compiled to WebAssembly. The code and XAML come from the Windows app and are translated by the Linux build
+       (..\Linux\KillerPDF.Avalonia.targets). This project adds only the browser-specific parts. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-browser</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>KillerPDF</AssemblyName>
+    <RootNamespace>KillerPDF</RootNamespace>
+    <StartupObject>KillerPDF.Web.Start</StartupObject>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <DefineConstants>$(DefineConstants);LINUX;WEB</DefineConstants>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <NoWarn>$(NoWarn);CS0067;CS0169;CS0414;CS0649;CS8618;CS0436;CS0108;CS0114;CA1416;AVA3001;AVP1001;WASM0001;IL2026;IL2057;IL2070;IL2075;IL3050</NoWarn>
+    <PythonExe Condition="'$(PythonExe)' == ''">python3</PythonExe>
+    <NuGetAudit>false</NuGetAudit>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <!-- Modal dialogs and background work require threads. Browsers allow them only if the server sends two headers; see README.md. -->
+  <PropertyGroup>
+    <WasmEnableThreads>true</WasmEnableThreads>
+    <WasmBuildNative>true</WasmBuildNative>
+    <InvariantTimezone>false</InvariantTimezone>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+    <!-- .NET's JIT for WebAssembly (jiterpreter) supports at most 2 GB of memory. -->
+    <EmccMaximumHeapSize>2147483648</EmccMaximumHeapSize>
+    <EmccInitialHeapSize>268435456</EmccInitialHeapSize>
+    <!-- mimalloc instead of the default allocator, which uses one global lock. The main thread spins on that lock while it serves file requests
+         from other threads, which also allocate. This caused a deadlock in about one of seven starts. -->
+    <EmccExtraLDFlags>$(EmccExtraLDFlags) -sMALLOC=mimalloc -Wl,--wrap=mini_get_gsharedvt_in_sig_wrapper,--wrap=mini_get_gsharedvt_out_sig_wrapper,--wrap=mini_get_interp_in_wrapper</EmccExtraLDFlags>
+    <WasmDebugLevel>0</WasmDebugLevel>
+    <CompressionEnabled>false</CompressionEnabled>
+    <StaticWebAssetsFingerprintContent>false</StaticWebAssetsFingerprintContent>
+    <WasmFingerprintAssets>false</WasmFingerprintAssets>
+  </PropertyGroup>
+  <PropertyGroup>
+    <WindowsProject>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../KillerPDF.csproj'))</WindowsProject>
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($(WindowsProject), '&lt;Version&gt;([^&lt;]+)').Groups[1].Value)</Version>
+    <ReleaseDate>$([System.Text.RegularExpressions.Regex]::Match($(WindowsProject), '&lt;ReleaseDate&gt;([^&lt;]+)').Groups[1].Value)</ReleaseDate>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+  <!-- Release builds use ahead-of-time compilation (-p:RunAOTCompilation=true), which makes page rendering many times faster. The assemblies
+       listed here are interpreted instead, because they are rarely used and compiled code increases the download several times. -->
+  <ItemGroup Condition="'$(RunAOTCompilation)' == 'true'">
+    <Seldom Include="KillerPDF;Avalonia.Themes.Simple;Avalonia.Dialogs;Avalonia.Controls.DataGrid;Microsoft.ML.OnnxRuntime;System.Private.Xml;System.Private.Xml.Linq" />
+    <Seldom Include="System.Linq.Expressions;System.Text.Json;System.Net.Http;System.ComponentModel.TypeConverter;System.Security.Cryptography;System.Text.Encoding.CodePages" />
+    <Seldom Include="System.Formats.Asn1;System.Diagnostics.DiagnosticSource;System.Private.Uri;System.Text.Encodings.Web;Avalonia.Vulkan;Avalonia.Metal;Avalonia.Markup.Xaml;BrotliSharpLib;DocSharp.Binary.Common;DocSharp.Binary.Doc;DocSharp.Binary.Xls" />
+    <_AOT_InternalForceInterpretAssemblies Include="@(Seldom->'%(Identity).dll')" />
+  </ItemGroup>
+  <ItemGroup>
+    <TrimmableAssembly Include="BouncyCastle.Cryptography;BrotliSharpLib" />
+    <AssemblyMetadata Include="ReleaseDate" Value="$(ReleaseDate)" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Browser" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Simple" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Controls.DataGrid" Version="12.1.2" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <!-- Reads .doc and .xls files; see Platform/OldOffice.cs. -->
+    <PackageReference Include="DocSharp.Binary.Doc" Version="0.21.0" />
+    <PackageReference Include="DocSharp.Binary.Xls" Version="0.21.0" />
+    <ProjectReference Include="Engine\KillerPdf.Engine.csproj" />
+    <ProjectReference Include="Windowing\KillerPDF.Web.Windowing.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Built by Native/build.sh. P/Invoke declarations refer to each library by its file name without the extension. -->
+    <NativeFileReference Include="Native\libtesseract.a;Native\libleptonica.a;Native\openjp2.a;Native\locks.c" />
+    <EmccExportedRuntimeMethod Include="FS" />
+    <Content Include="wwwroot\**" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Import Project="..\Linux\KillerPDF.Avalonia.targets" />
+
+  <!-- Files of the Linux app that depend on a Linux desktop. The files in Platform replace them and define the same types. -->
+  <PropertyGroup><L>$(KpRoot)Linux/</L></PropertyGroup>
+  <ItemGroup>
+    <Own Remove="$(L)Platform/SingleInstance.cs;$(L)Platform/CloseToTray.cs;$(L)Platform/DisplayProfiles.cs;$(L)Platform/ScreenColor.cs;$(L)Platform/CertificateStore.cs" />
+    <Own Remove="$(L)Platform/WatchedFolders.cs;$(L)Platform/LibreOffice.cs;$(L)Platform/DefaultPdfApp.cs;$(L)Platform/SessionEnd.cs;$(L)Platform/PdfViewer.Folder.cs;$(L)Platform/NautilusScripts.cs" />
+    <Own Remove="$(L)Kit/IconTheme.cs;$(L)Kit/DesktopContrast.cs;$(L)Kit/KeptTrayIcon.cs;$(L)Kit/FileDialog.Linux.cs;$(L)Kit/AppServices.cs" />
+    <Own Include="Platform/*.cs;Start.cs;Engine/Aliases.cs" />
+    <!-- Modified during the build; see web.py. -->
+    <WebChanged Include="$(L)App.cs;$(L)Platform/TextFonts.cs;$(L)Compat/Printing.cs;$(L)Compat/Tesseract.cs;$(L)Compat/Missing.cs;$(L)Compat/Imaging.cs;$(L)Platform/Scanning.cs;$(L)Platform/DialogFrame.Linux.cs;$(L)Kit/LinuxUpdate.cs" />
+    <Own Remove="@(WebChanged)" />
+  </ItemGroup>
+  <Target Name="ChangeForWeb" AfterTargets="TranslateShared">
+    <Exec Command="&quot;$(PythonExe)&quot; &quot;$(MSBuildThisFileDirectory)web.py&quot; &quot;$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)'))cs&quot; &quot;$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)'))web&quot; @(WebChanged->'&quot;%(FullPath)&quot;', ' ')" />
+    <ItemGroup><Compile Include="$(IntermediateOutputPath)web\*.cs" /></ItemGroup>
+  </Target>
+  <!-- Works around a .NET defect in ahead-of-time compiled methods with exception filters; see FilterFix/Program.cs. -->
+  <Target Name="FilterFix" AfterTargets="ILLink" Condition="'$(RunAOTCompilation)' == 'true' and '$(PublishTrimmed)' == 'true'">
+    <Exec Command="dotnet run --project &quot;$(MSBuildThisFileDirectory)FilterFix&quot; -c Release -- &quot;$([System.IO.Path]::GetFullPath('$(IntermediateLinkDir)').TrimEnd('/'))&quot;" />
+  </Target>
+  <!-- Threads must be able to suspend for garbage collection at safepoints. The SDK requests them for threaded apps (wasm-gc-safepoints), but the
+       ahead-of-time compiler omits them unless MONO_THREADS_SUSPEND is set to coop. Without safepoints, a loop that waits for a suspended
+       thread never ends and the app hangs. -->
+  <UsingTask TaskName="SetVariable" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup><Name Required="true" /><Value Required="true" /></ParameterGroup>
+    <Task><Code Type="Fragment" Language="cs">System.Environment.SetEnvironmentVariable(Name, Value);</Code></Task>
+  </UsingTask>
+  <Target Name="PauseChecks" BeforeTargets="_WasmAotCompileApp" Condition="'$(RunAOTCompilation)' == 'true'">
+    <SetVariable Name="MONO_THREADS_SUSPEND" Value="coop" />
+  </Target>
+</Project>

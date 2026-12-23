@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The engine sources from ..\..\engine, compiled for the browser. .NET does not support AES-ECB, MD5, RSA or X.509 there, so the files in
+       this folder provide managed replacements, mapped by Aliases.cs. Four engine files are modified during the build (..\web.py). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>KillerPdf.Engine</RootNamespace>
+    <AssemblyName>KillerPdf.Engine</AssemblyName>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <PythonExe Condition="'$(PythonExe)' == ''">python3</PythonExe>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);CA1416;CS8981;CS8620;SYSLIB0057;SYSLIB0060</NoWarn>
+    <E>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\engine\KillerPdf.Engine\'))</E>
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\..\KillerPDF.csproj')), '(?&lt;=&lt;Version&gt;)[^&lt;]+'))</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Modified during the build; see web.py. -->
+    <WebChanged Include="$(E)Filters/OpenJpegDecoder.cs;$(E)Security/PdfStandardSecurityHandler.cs;$(E)Documents/PdfCsv.cs;$(E)Fonts/PdfFontResourceReader.cs" />
+    <Compile Include="$(E)**\*.cs" Exclude="$(E)obj\**;$(E)bin\**;@(WebChanged)" LinkBase="Engine" />
+    <Compile Include="*.cs" />
+    <EmbeddedResource Include="$(E)Resources\Fonts\Liberation*.ttf" LogicalName="KillerPdf.Engine.Fonts.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(E)Resources\ColorProfiles\CGATS001Compat-v2-micro.icc" LogicalName="KillerPdf.Engine.ColorProfiles.CGATS001Compat-v2-micro.icc" />
+    <EmbeddedResource Include="$(E)Resources\ColorProfiles\CGATS001Compat-v2-micro.rgb-inverse.bin" LogicalName="KillerPdf.Engine.ColorProfiles.CGATS001Compat-v2-micro.rgb-inverse" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.32.0" />
+    <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" />
+    <PackageReference Include="BrotliSharpLib" Version="0.3.3" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.6.2" />
+  </ItemGroup>
+  <Target Name="ChangeForWeb" BeforeTargets="BeforeCompile;CoreCompile">
+    <Exec Command="$(PythonExe) &quot;$(MSBuildThisFileDirectory)..\web.py&quot; --engine &quot;$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)'))web&quot; @(WebChanged-&gt;'&quot;%(FullPath)&quot;', ' ')" />
+    <ItemGroup><Compile Include="$(IntermediateOutputPath)web\*.cs" /></ItemGroup>
+  </Target>
+</Project>

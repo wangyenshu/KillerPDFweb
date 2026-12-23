@@ -1,0 +1,6 @@
+# Build output
+bin/
+obj/
+/build/
+/site/
+__pycache__/

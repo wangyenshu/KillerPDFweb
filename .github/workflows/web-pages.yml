@@ -1,0 +1,156 @@
+name: Web app to GitHub Pages
+
+# Builds the web app and publishes it to the gh-pages branch. The branch is created if it does not exist.
+#
+# This folder is the root of the repository. build.sh downloads the KillerPDF source that the app is built from.
+#
+# One-time setup: in Settings > Pages, select "Deploy from a branch", gh-pages, / (root). GITHUB_TOKEN does not have permission to enable Pages.
+# See README.md, "GitHub Pages".
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      replace:
+        description: 'Overwrite gh-pages even if it contains another site'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# A newer push cancels a build that is still running.
+concurrency:
+  group: web-pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Runs third-party build tools from NuGet, so this job has a read-only token.
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Download the KillerPDF source
+        run: bash build.sh --fetch
+
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          global-json-file: build/KillerPDF/global.json
+
+      - name: Add swap space
+        # Compiling the PDF engine requires about 6 GB of memory, which can exceed what runners for private repositories have available.
+        run: |
+          if sudo fallocate -l 10G /mnt/web-build.swap; then
+            sudo chmod 600 /mnt/web-build.swap
+            sudo mkswap /mnt/web-build.swap
+            sudo swapon /mnt/web-build.swap
+          else
+            sudo rm -f /mnt/web-build.swap
+            echo '::notice::Not enough disk space for swap. Continuing without it.'
+          fi
+          free -h
+
+      - name: Build
+        run: bash build.sh
+
+      - name: Check the site
+        working-directory: site
+        run: |
+          for file in index.html main.js isolate.js .nojekyll _framework/dotnet.js _framework/dotnet.native.wasm.packed _framework/KillerPDF.wasm.packed; do
+            test -s "$file" || test "$file" = .nojekyll -a -f "$file" || { echo "::error::$file is missing from the site"; exit 1; }
+          done
+          # GitHub rejects files larger than 100 MB.
+          test -z "$(find . -type f -size +95M -print | tee /dev/stderr)"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web-site
+          path: site
+          include-hidden-files: true   # for .nojekyll
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0         # already compressed
+
+  deploy:
+    name: Deploy to gh-pages
+    needs: build
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write   # push gh-pages
+      pages: write      # request a Pages build
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+      REPLACE: ${{ inputs.replace }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: web-site
+          path: site
+
+      - name: Push the site to gh-pages
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+
+          before=''
+          found=0
+          git ls-remote --exit-code --heads "$REMOTE" refs/heads/gh-pages > /dev/null || found=$?
+          case "$found" in
+            0)
+              git clone --quiet --depth 1 --branch gh-pages --filter=blob:none --no-checkout "$REMOTE" before
+              before="$(git -C before rev-parse HEAD)"
+              # Do not overwrite a site that this workflow did not create.
+              if [ "$REPLACE" != true ] && ! git -C before cat-file -e HEAD:isolate.js 2> /dev/null; then
+                others="$(git -C before ls-tree --name-only HEAD | grep -vxE 'CNAME|\.nojekyll|README\.md|LICENSE(\.txt)?|\.gitignore' || true)"
+                if [ -n "$others" ]; then
+                  echo "::error::gh-pages contains another site ($(echo "$others" | head -5 | paste -sd ' ')). To overwrite it, run this workflow manually with \"replace\" selected."
+                  exit 1
+                fi
+              fi
+              # Keep the custom domain.
+              if git -C before cat-file -e HEAD:CNAME 2> /dev/null; then git -C before show HEAD:CNAME > site/CNAME; fi
+              ;;
+            2) echo 'The gh-pages branch does not exist. Creating it.' ;;
+            *) echo "::error::Could not read the branches of $REMOTE"; exit 1 ;;
+          esac
+
+          # Publish a single commit without history. The site is about 50 MB, so keeping every version would make the repository very large.
+          cd site
+          git init --quiet --initial-branch=gh-pages
+          git add --all --force
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet --message "Web app from ${GITHUB_SHA::12}"
+          # Fail if the branch has changed since it was read. An empty value requires that the branch does not exist.
+          git push --quiet --force-with-lease="refs/heads/gh-pages:$before" "$REMOTE" HEAD:refs/heads/gh-pages
+          echo "Pushed $(git rev-parse --short HEAD) to gh-pages." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish on Pages
+        # Pushes made with GITHUB_TOKEN do not trigger a Pages build, so request one.
+        run: |
+          set -euo pipefail
+          if ! gh api "repos/$GITHUB_REPOSITORY/pages" > pages.json; then
+            text='The site was pushed to gh-pages, but Pages is not enabled. In Settings > Pages, select "Deploy from a branch", gh-pages, / (root).'
+            echo "::warning::$text"
+            echo "$text" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          from="$(jq -r '[.build_type, .source.branch, .source.path] | join(" ")' pages.json)"
+          if [ "$from" != 'legacy gh-pages /' ]; then
+            text="Pages is enabled, but publishes from \"$from\". In Settings > Pages, select the gh-pages branch, / (root)."
+            echo "::warning::$text"
+            echo "$text" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" > /dev/null
+          echo "Publishing at $(jq -r .html_url pages.json)" >> "$GITHUB_STEP_SUMMARY"
