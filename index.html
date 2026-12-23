@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html data-packed lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KillerPDF</title>
+<meta name="description" content="The KillerPDF desktop editor, running in the browser. Files stay on this computer.">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="killer.css">
+</head>
+<body>
+<div id="desk">
+  <div id="splash">
+    <img src="icon.png" alt="" width="72" height="72">
+    <h1>KillerPDF</h1>
+    <div class="track"><div id="bar"></div></div>
+    <p id="note">Loading…</p>
+  </div>
+</div>
+<div id="dock"></div>
+<div id="toast" role="status"></div>
+<div id="stuck" role="alert" hidden>KillerPDF is not answering. It may be busy with something large. Reloading loses unsaved changes. <button onclick="location.reload()">Reload</button></div>
+<noscript>KillerPDF needs JavaScript.</noscript>
+<script type="module" src="main.js"></script>
+</body>
+</html>
